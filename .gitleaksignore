@@ -1,0 +1,18 @@
+# Gitleaks allowlist: one finding fingerprint per line.
+# The findings below are md5 surrogate keys in the zone unit-test YAML of the example dataset,
+# flagged by the generic-api-key rule. They are hash values used as test data, not credentials.
+# The block is example-dataset content, so it sits between the removal-handle markers.
+# example:begin
+840dc5467cb1b8693e31d28ca4b4af16ca121930:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:31
+840dc5467cb1b8693e31d28ca4b4af16ca121930:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:32
+840dc5467cb1b8693e31d28ca4b4af16ca121930:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:33
+840dc5467cb1b8693e31d28ca4b4af16ca121930:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:34
+840dc5467cb1b8693e31d28ca4b4af16ca121930:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:35
+840dc5467cb1b8693e31d28ca4b4af16ca121930:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:36
+aea6090b8fbb93eff9fa79f63c915f3d7e08d158:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:30
+aea6090b8fbb93eff9fa79f63c915f3d7e08d158:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:31
+aea6090b8fbb93eff9fa79f63c915f3d7e08d158:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:32
+aea6090b8fbb93eff9fa79f63c915f3d7e08d158:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:33
+aea6090b8fbb93eff9fa79f63c915f3d7e08d158:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:34
+aea6090b8fbb93eff9fa79f63c915f3d7e08d158:models/bronze/nyc_taxi/_unit_tests.yml:generic-api-key:35
+# example:end

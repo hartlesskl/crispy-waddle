@@ -1,0 +1,651 @@
+version: 2
+
+models:
+  - name: silver__taxi_zones
+    description: >
+      The zones that passed every quarantine rule, one row per zone, with two helper columns.
+      Zone ids 264 and 265 are valid published zones for unknown and outside-NYC locations,
+      so they are kept and marked rather than removed.
+    data_tests:
+      - starter.no_shared_keys:
+          name: taxi_zones_silver_and_quarantine_do_not_overlap
+          arguments:
+            other_model: "ref('silver__taxi_zones_quarantine')"
+            column_name: zone_key
+          config:
+            severity: error
+      # Levels are fractions of rows, chosen with the demo months from measured rates (see the README
+      # and ADR 0005). The second parent must stay the bronze model, so an error breach skips this
+      # entity's gold models.
+      - starter.quarantine_rate_levels:
+          name: taxi_zones_quarantine_rate_within_levels
+          arguments:
+            all_rows_model: "ref('bronze__nyc_taxi__taxi_zones')"
+            warn_above: 0.001  # 0.1% of rows
+            error_above: 0.01  # 1% of rows
+    columns:
+      - name: zone_key
+        description: Row key carried from bronze, a hash of the source file name and the row number.
+        data_tests:
+          - unique
+          - not_null
+      - name: _source_file
+        description: Name of the file this row was loaded from.
+      - name: _source_row_number
+        description: Position of the row in its source file, counting from 1 in file order.
+      - name: _batch_id
+        description: Fingerprint of the file content the row came from. Identical files give the same value. It lets a count check compare silver with bronze one file at a time.
+      - name: location_id
+        description: Zone id as an integer. Valid rows always have one, and each id appears once.
+        data_tests:
+          - unique
+          - not_null
+      - name: borough
+        description: Borough name as landed, including the placeholders Unknown and N/A.
+      - name: zone
+        description: Zone name as landed. Names are not unique across zones.
+      - name: service_zone
+        description: Service zone name as landed. It may be NULL.
+      - name: is_unknown_location
+        description: 1 for zone ids 264 and 265, which the TLC publishes for unknown and outside-NYC locations, otherwise 0.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: is_airport
+        description: 1 when the service zone is Airports or EWR, otherwise 0.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+  - name: silver__taxi_zones_quarantine
+    description: >
+      The rows that broke at least one quarantine rule, kept whole: the landed text, the load
+      lineage, one 0/1 flag per rule and the reason codes. Nothing is dropped: every bronze row
+      is in silver or in this table, never both. The table exists even when no row failed, and
+      is then empty.
+    columns:
+      - name: zone_key
+        description: Row key carried from bronze, a hash of the source file name and the row number.
+        data_tests:
+          - unique
+          - not_null
+      - name: _source_file
+        description: Name of the file this row was loaded from.
+      - name: _source_row_number
+        description: Position of the row in its source file, counting from 1 in file order.
+      - name: _batch_id
+        description: Fingerprint of the file content the row came from. Identical files give the same value. It ties a quarantined row to the load that produced it.
+      - name: _loaded_at
+        description: UTC time the loader wrote the row, without a time zone.
+      - name: location_id__raw
+        description: Zone id exactly as landed, still text, because the integer id is NULL when the text cannot be converted.
+      - name: location_id
+        description: Zone id as an integer, or NULL when the landed text is empty or is not a whole number. It repeats when the row was quarantined for a duplicate id.
+      - name: borough
+        description: Borough name as landed. NULL when the row failed for a missing borough.
+      - name: zone
+        description: Zone name as landed.
+      - name: service_zone
+        description: Service zone name as landed.
+      - name: dq_fail_zone_location_id_unparseable
+        description: 1 when the landed id text is present but is not a whole number, otherwise 0. Never NULL.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_zone_location_id_missing
+        description: 1 when the landed id is empty, otherwise 0. Never NULL.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_zone_borough_missing
+        description: 1 when the borough is empty, otherwise 0. Never NULL.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_zone_borough_unknown
+        description: 1 when the borough is present but is not in the known-boroughs seed, otherwise 0. Never NULL.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_zone_service_zone_unknown
+        description: 1 when the service zone is present but is not in the known-service-zones seed, otherwise 0. Never NULL.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_zone_location_id_duplicate
+        description: 1 when the same integer id appears on more than one row, otherwise 0. Never NULL.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_failed_rule_count
+        description: How many rules flagged the row. Always at least 1 in this table.
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: dq_reason_codes
+        description: The codes of the failed rules, in rule order, joined with a vertical bar. This delimited string is for display, so filter on the flag columns instead of splitting it.
+        data_tests:
+          - not_null
+
+  - name: silver__yellow_trips
+    description: >
+      The trips that passed every error rule, one row per landed trip. The trip duration is
+      carried over from bronze, which computes it from clamped times. Warn rules are counted in
+      dq_warning_count but never remove a trip, so a zero-length trip, for example, is here.
+    data_tests:
+      - starter.no_shared_keys:
+          name: yellow_trips_silver_and_quarantine_do_not_overlap
+          arguments:
+            other_model: "ref('silver__yellow_trips_quarantine')"
+            column_name: trip_key
+          config:
+            severity: error
+      # Levels are fractions of rows, chosen with the demo months from measured rates (see the README
+      # and ADR 0005). The second parent must stay the bronze model, so an error breach skips this
+      # entity's gold models.
+      - starter.quarantine_rate_levels:
+          name: yellow_trips_quarantine_rate_within_levels
+          arguments:
+            all_rows_model: "ref('bronze__nyc_taxi__yellow_trips')"
+            warn_above: 0.001  # 0.1% of rows
+            error_above: 0.01  # 1% of rows
+    columns:
+      - name: trip_key
+        description: "Row key, a hash of the source file name and the row number. It does not depend on the data values, so identical trips on different lines get different keys."
+        data_tests:
+          - unique
+          - not_null
+      - name: _source_file
+        description: "Name of the file this row was loaded from. It carries the month the file belongs to."
+      - name: _source_row_number
+        description: "Position of the row in its source file, counting from 1 in file order."
+      - name: _batch_id
+        description: "Fingerprint of the file content the row came from. Identical files give the same value."
+      - name: _loaded_at
+        description: "UTC time the loader wrote the row, without a time zone."
+      - name: duplicate_fingerprint
+        description: "Hash of the landed text of every declared data column, so two exact duplicates share it. Silver keeps only the copy ranked first in bronze (the others are in quarantine as exact duplicates), so no value repeats here."
+        data_tests:
+          - unique
+          - not_null
+      - name: vendor_id
+        description: "Id of the provider that supplied the record, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: pickup_datetime
+        description: "Date and time the meter was engaged. Valid trips always have it."
+        data_tests:
+          - not_null
+      - name: dropoff_datetime
+        description: "Date and time the meter was disengaged. Valid trips always have it."
+        data_tests:
+          - not_null
+      - name: passenger_count
+        description: "Number of passengers as entered by the driver, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: trip_distance
+        description: "Trip distance in miles reported by the taximeter, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: rate_code_id
+        description: "Rate code in effect at the end of the trip, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: pu_location_id
+        description: "Id of the taxi zone where the meter was engaged, converted to a whole number. Valid trips always have it, and it is a zone id in the zone lookup. Names are left to the gold dimensions."
+        data_tests:
+          - not_null
+      - name: do_location_id
+        description: "Id of the taxi zone where the meter was disengaged, converted to a whole number. Valid trips always have it, and it is a zone id in the zone lookup. Names are left to the gold dimensions."
+        data_tests:
+          - not_null
+      - name: pu_is_unknown_zone
+        description: "1 when the pickup zone id is 264 or 265, which the TLC publishes for unknown and outside-NYC locations, otherwise 0. It matches is_unknown_location in the zone table."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: do_is_unknown_zone
+        description: "1 when the dropoff zone id is 264 or 265, which the TLC publishes for unknown and outside-NYC locations, otherwise 0. It matches is_unknown_location in the zone table."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: payment_type
+        description: "Numeric code for how the passenger paid, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: fare_amount
+        description: "Time-and-distance fare in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: extra
+        description: "Miscellaneous extras and surcharges in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: mta_tax
+        description: "Tax triggered automatically by the metered rate, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: tip_amount
+        description: "Tip in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: tolls_amount
+        description: "Total of all tolls paid during the trip, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: improvement_surcharge
+        description: "Improvement surcharge assessed at flag drop, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: total_amount
+        description: "Total charged to passengers in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: congestion_surcharge
+        description: "New York State congestion surcharge collected, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: airport_fee
+        description: "Fee for pickups at the two main airports, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: cbd_congestion_fee
+        description: "Per-trip fee for the Manhattan congestion pricing zone, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: store_and_fwd_flag
+        description: "Whether the record was held in vehicle memory before it was sent (Y or N), as landed text."
+      - name: trip_duration_seconds
+        description: "Trip length in whole seconds, computed once in bronze from the clamped pickup and dropoff times. NULL when either time is missing. Clamping keeps the count inside a 32-bit int on both engines, so a bad year such as 2088 cannot overflow it. Valid trips are never negative and never longer than the 24-hour limit that the rule registry holds."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: "{{ nyc_taxi__max_trip_seconds() }}"
+      - name: dq_warning_count
+        description: "How many warn rules the row failed (only warn rules count here; error rules are counted in dq_failed_rule_count). It is 0 when no warn rule flagged the row. Warn rules never move a row to quarantine."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 6
+      - name: dq_warning_codes
+        description: "The codes of the warn rules the row failed (error rule codes are in dq_reason_codes), joined with a vertical bar. NULL when there are none. This delimited string is for display, so count and filter on the rule flags instead of splitting it."
+
+  - name: silver__yellow_trips_quarantine
+    description: >
+      The trips that broke at least one error rule, kept whole: the landed text, the typed
+      values, the load lineage, one 0/1 flag per error rule and the reason codes. Nothing is
+      dropped: every bronze trip is in silver or in this table, never both. The table exists
+      even when no trip failed, and is then empty. Warn rules are counted in dq_warning_count
+      but do not put a trip here.
+    columns:
+      - name: trip_key
+        description: "Row key, a hash of the source file name and the row number. It does not depend on the data values, so identical trips on different lines get different keys."
+        data_tests:
+          - unique
+          - not_null
+      - name: _source_file
+        description: "Name of the file this row was loaded from. It carries the month the file belongs to."
+      - name: _source_row_number
+        description: "Position of the row in its source file, counting from 1 in file order."
+      - name: _batch_id
+        description: "Fingerprint of the file content the row came from. Identical files give the same value."
+      - name: _loaded_at
+        description: "UTC time the loader wrote the row, without a time zone."
+      - name: source_month
+        description: "First day of the month named in the source file name (yellow_tripdata_YYYY-MM.parquet). NULL when the file name has no month."
+      - name: vendor_id__raw
+        description: "Id of the provider that supplied the record, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: pickup_datetime__raw
+        description: "Date and time the meter was engaged, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: dropoff_datetime__raw
+        description: "Date and time the meter was disengaged, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: passenger_count__raw
+        description: "Number of passengers as entered by the driver, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: trip_distance__raw
+        description: "Trip distance in miles reported by the taximeter, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: rate_code_id__raw
+        description: "Rate code in effect at the end of the trip, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: pu_location_id__raw
+        description: "Id of the taxi zone where the meter was engaged, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: do_location_id__raw
+        description: "Id of the taxi zone where the meter was disengaged, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: payment_type__raw
+        description: "Numeric code for how the passenger paid, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: fare_amount__raw
+        description: "Time-and-distance fare in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: extra__raw
+        description: "Miscellaneous extras and surcharges in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: mta_tax__raw
+        description: "Tax triggered automatically by the metered rate, in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: tip_amount__raw
+        description: "Tip in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: tolls_amount__raw
+        description: "Total of all tolls paid during the trip, in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: improvement_surcharge__raw
+        description: "Improvement surcharge assessed at flag drop, in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: total_amount__raw
+        description: "Total charged to passengers in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: congestion_surcharge__raw
+        description: "New York State congestion surcharge collected, in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: airport_fee__raw
+        description: "Fee for pickups at the two main airports, in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: cbd_congestion_fee__raw
+        description: "Per-trip fee for the Manhattan congestion pricing zone, in dollars, exactly as landed and still text. Kept so a value that cannot be converted still shows what the file said."
+      - name: store_and_fwd_flag
+        description: "Whether the record was held in vehicle memory before it was sent (Y or N), as landed text."
+      - name: vendor_id
+        description: "Id of the provider that supplied the record, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: pickup_datetime
+        description: "Date and time the meter was engaged, converted to a timestamp. NULL when the landed text is empty or cannot be converted."
+      - name: dropoff_datetime
+        description: "Date and time the meter was disengaged, converted to a timestamp. NULL when the landed text is empty or cannot be converted."
+      - name: passenger_count
+        description: "Number of passengers as entered by the driver, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: trip_distance
+        description: "Trip distance in miles reported by the taximeter, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: rate_code_id
+        description: "Rate code in effect at the end of the trip, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: pu_location_id
+        description: "Id of the taxi zone where the meter was engaged, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: do_location_id
+        description: "Id of the taxi zone where the meter was disengaged, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: payment_type
+        description: "Numeric code for how the passenger paid, converted to a whole number. NULL when the landed text is empty or cannot be converted."
+      - name: fare_amount
+        description: "Time-and-distance fare in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: extra
+        description: "Miscellaneous extras and surcharges in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: mta_tax
+        description: "Tax triggered automatically by the metered rate, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: tip_amount
+        description: "Tip in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: tolls_amount
+        description: "Total of all tolls paid during the trip, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: improvement_surcharge
+        description: "Improvement surcharge assessed at flag drop, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: total_amount
+        description: "Total charged to passengers in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: congestion_surcharge
+        description: "New York State congestion surcharge collected, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: airport_fee
+        description: "Fee for pickups at the two main airports, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: cbd_congestion_fee
+        description: "Per-trip fee for the Manhattan congestion pricing zone, in dollars, converted to a decimal number. NULL when the landed text is empty or cannot be converted."
+      - name: trip_duration_seconds
+        description: "Trip length in whole seconds, computed once in bronze from the clamped pickup and dropoff times. NULL when either time is missing. Clamping keeps the count inside a 32-bit int on both engines, so a bad year such as 2088 cannot overflow it."
+      - name: dq_fail_trip_vendor_id_unparseable
+        description: "1 when vendor id is not a whole number, otherwise 0. Never NULL. Error rule TRIP_VENDOR_ID_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_pickup_datetime_unparseable
+        description: "1 when pickup time is not a valid timestamp, otherwise 0. Never NULL. Error rule TRIP_PICKUP_DATETIME_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_dropoff_datetime_unparseable
+        description: "1 when dropoff time is not a valid timestamp, otherwise 0. Never NULL. Error rule TRIP_DROPOFF_DATETIME_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_passenger_count_unparseable
+        description: "1 when passenger count is not a whole number, otherwise 0. Never NULL. Error rule TRIP_PASSENGER_COUNT_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_distance_unparseable
+        description: "1 when trip distance is not a number, otherwise 0. Never NULL. Error rule TRIP_DISTANCE_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_rate_code_unparseable
+        description: "1 when rate code is not a whole number, otherwise 0. Never NULL. Error rule TRIP_RATE_CODE_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_pu_location_unparseable
+        description: "1 when pickup zone id is not a whole number, otherwise 0. Never NULL. Error rule TRIP_PU_LOCATION_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_do_location_unparseable
+        description: "1 when dropoff zone id is not a whole number, otherwise 0. Never NULL. Error rule TRIP_DO_LOCATION_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_payment_type_unparseable
+        description: "1 when payment type is not a whole number, otherwise 0. Never NULL. Error rule TRIP_PAYMENT_TYPE_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_fare_amount_unparseable
+        description: "1 when fare amount is not a number, otherwise 0. Never NULL. Error rule TRIP_FARE_AMOUNT_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_extra_unparseable
+        description: "1 when extra charge is not a number, otherwise 0. Never NULL. Error rule TRIP_EXTRA_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_mta_tax_unparseable
+        description: "1 when MTA tax is not a number, otherwise 0. Never NULL. Error rule TRIP_MTA_TAX_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_tip_amount_unparseable
+        description: "1 when tip amount is not a number, otherwise 0. Never NULL. Error rule TRIP_TIP_AMOUNT_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_tolls_amount_unparseable
+        description: "1 when tolls amount is not a number, otherwise 0. Never NULL. Error rule TRIP_TOLLS_AMOUNT_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_improvement_surcharge_unparseable
+        description: "1 when improvement surcharge is not a number, otherwise 0. Never NULL. Error rule TRIP_IMPROVEMENT_SURCHARGE_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_total_amount_unparseable
+        description: "1 when total amount is not a number, otherwise 0. Never NULL. Error rule TRIP_TOTAL_AMOUNT_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_congestion_surcharge_unparseable
+        description: "1 when congestion surcharge is not a number, otherwise 0. Never NULL. Error rule TRIP_CONGESTION_SURCHARGE_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_airport_fee_unparseable
+        description: "1 when airport fee is not a number, otherwise 0. Never NULL. Error rule TRIP_AIRPORT_FEE_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_cbd_congestion_fee_unparseable
+        description: "1 when CBD congestion fee is not a number, otherwise 0. Never NULL. Error rule TRIP_CBD_CONGESTION_FEE_UNPARSEABLE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_pickup_datetime_missing
+        description: "1 when pickup time is NULL, otherwise 0. Never NULL. Error rule TRIP_PICKUP_DATETIME_MISSING: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_dropoff_datetime_missing
+        description: "1 when dropoff time is NULL, otherwise 0. Never NULL. Error rule TRIP_DROPOFF_DATETIME_MISSING: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_pu_location_missing
+        description: "1 when pickup zone is NULL, otherwise 0. Never NULL. Error rule TRIP_PU_LOCATION_MISSING: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_do_location_missing
+        description: "1 when dropoff zone is NULL, otherwise 0. Never NULL. Error rule TRIP_DO_LOCATION_MISSING: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_pu_location_unknown
+        description: "1 when pickup zone is not a valid zone, otherwise 0. Never NULL. Error rule TRIP_PU_LOCATION_UNKNOWN: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_do_location_unknown
+        description: "1 when dropoff zone is not a valid zone, otherwise 0. Never NULL. Error rule TRIP_DO_LOCATION_UNKNOWN: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_vendor_id_unknown
+        description: "1 when vendor id is not in the vendor list, otherwise 0. Never NULL. Error rule TRIP_VENDOR_ID_UNKNOWN: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_rate_code_unknown
+        description: "1 when rate code is not in the rate code list, otherwise 0. Never NULL. Error rule TRIP_RATE_CODE_UNKNOWN: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_payment_type_unknown
+        description: "1 when payment type is not in the payment type list, otherwise 0. Never NULL. Error rule TRIP_PAYMENT_TYPE_UNKNOWN: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_pickup_out_of_month
+        description: "1 when pickup time is outside the month of its file, otherwise 0. Never NULL. Error rule TRIP_PICKUP_OUT_OF_MONTH: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_dropoff_before_pickup
+        description: "1 when dropoff time is earlier than pickup time, otherwise 0. Never NULL. Error rule TRIP_DROPOFF_BEFORE_PICKUP: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_duration_too_long
+        description: "1 when trip lasts longer than 24 hours, otherwise 0. Never NULL. Error rule TRIP_DURATION_TOO_LONG: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_fail_trip_exact_duplicate
+        description: "1 when row repeats an earlier row exactly, otherwise 0. Never NULL. Error rule TRIP_EXACT_DUPLICATE: a row with 1 here moves to quarantine."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dq_failed_rule_count
+        description: "How many error rules flagged the trip. Always at least 1 in this table."
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: dq_reason_codes
+        description: "The codes of the failed error rules, in rule order, joined with a vertical bar. NULL for a valid row. It is a display string, not a list to filter on. Never NULL in this table."
+        data_tests:
+          - not_null
+      - name: dq_warning_count
+        description: "How many warn rules the row failed (only warn rules count here; error rules are counted in dq_failed_rule_count). It is 0 when no warn rule flagged the row. Warn rules never move a row to quarantine."
+      - name: dq_warning_codes
+        description: "The codes of the warn rules the row failed (error rule codes are in dq_reason_codes), joined with a vertical bar. NULL when there are none. This delimited string is for display, so count and filter on the rule flags instead of splitting it."

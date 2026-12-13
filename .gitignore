@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+target/
+dbt_packages/
+logs/
+# dbt writes its anonymous id here when the profiles dir is the repo root
+.user.yml
+.env
+# Raw data and local databases are never committed
+data/*
+!data/.gitkeep
+# The same files must stay out of git wherever DBT_DUCKDB_PATH or a nested folder puts them
+**/data/raw/
+*.duckdb
+*.duckdb.wal
+*.parquet
+# Local settings, with room for a committed example
+.env.*
+!.env.example
+.DS_Store
+# Planning and assistant working files are kept locally and are not published
+.planning/
+.claude/
+# The assembled Pages site is built output
+site/
+# dbt-fabricspark writes its Livy session id to the working directory
+livy-session-id.txt
