@@ -36,6 +36,9 @@ models:
       - name: is_airport
         data_type: int
         description: 1 when the service zone is Airports or EWR, otherwise 0.
+      - name: is_manhattan
+        data_type: int
+        description: 1 if Manhattan, else 0.
 
   - name: gold__dim_vendor
     description: >

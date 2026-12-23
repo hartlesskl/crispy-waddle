@@ -7,5 +7,6 @@ select
     cast(zone as varchar(100)) as zone, -- noqa: RF04
     cast(service_zone as varchar(100)) as service_zone,
     cast(is_unknown_location as int) as is_unknown_location,
-    cast(is_airport as int) as is_airport
+    cast(is_airport as int) as is_airport,
+    cast(case when borough = 'Manhattan' then 1 else 0 end as int) as is_manhattan
 from {{ ref('silver__taxi_zones') }}
