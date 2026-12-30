@@ -172,7 +172,7 @@ models:
           name: yellow_trips_quarantine_rate_within_levels
           arguments:
             all_rows_model: "ref('bronze__nyc_taxi__yellow_trips')"
-            warn_above: 0.001  # 0.1% of rows
+            warn_above: 0.00001  # 0.1% of rows
             error_above: 0.01  # 1% of rows
     columns:
       - name: trip_key
