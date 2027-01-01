@@ -23,7 +23,7 @@ differently. That difference is real, and a shim is how this project handles one
 | Strategies of dbt-duckdb | `delete+insert` is there, and `insert_overwrite` is not, so no one strategy name replaces a file on both engines |
 | DuckDB | A convention test makes landing hold one file at a time: files build up, a file loaded again is replaced even when it has fewer rows, and a full refresh and an empty landing table change nothing |
 | Spark | The same steps passed on 2027-01-01 with dbt-fabricspark 1.12.2 writing to a local Spark 4.1.1 with Delta 4.1.0, with schema-enabled (three-part) names. It was a manual run and is not part of the gate |
-| Fabric | Not run on a Fabric Lakehouse yet. See the live check below |
+| Fabric | The live check below passed on 2027-01-01 on a Fabric Lakehouse: after a second file overwrote landing, the history held both files with their full row counts. Loading a file again has not been run there |
 
 ## Decision
 
@@ -54,4 +54,5 @@ differently. That difference is real, and a shim is how this project handles one
 ### Live check
 
 - `history-keeps-files`: on a Fabric Lakehouse, build with one file in landing, overwrite landing
-  with a second file and build again. The history then holds both files with their landed counts.
+  with a second file and build again. The history then holds both files with their landed counts
+  (passed 2027-01-01).
