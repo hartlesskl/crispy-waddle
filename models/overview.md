@@ -11,7 +11,7 @@ Every test sits in the layer where the problem it catches can be fixed. A failur
 | Layer | Tests | Why here |
 | --- | --- | --- |
 | landing | `unique_combination_of_columns`, `undeclared_columns` | A duplicated or missing source row, or a column the source gained, is a loading fault. The fix is in the loader, so the source table is checked as it lands. |
-| bronze | `unique`, `not_null`, `accepted_values`, `equal_rowcount`, `rows_equal_by_batch`, `rows_split_by_batch` | Bronze types the text and computes the rule flags. A repeated row key, a flag outside 0 and 1, or a row lost between landing and bronze is fixed in the loader or in the bronze rule SQL. |
+| bronze | `unique`, `not_null`, `accepted_values`, `equal_rowcount`, `rows_equal_by_batch`, `landed_files_kept`, `rows_split_by_batch` | Bronze types the text and computes the rule flags. A repeated row key, a flag outside 0 and 1, or a row lost between landing and bronze is fixed in the loader or in the bronze rule SQL. |
 | silver | `unique`, `not_null`, `accepted_values`, `relationships`, `unique_combination_of_columns`, `accepted_range`, `no_shared_keys`, `quarantine_rate_levels` | Silver splits good rows from quarantined rows. An unknown code is fixed by a rule or a seed, a duplicate by deduplication and an out-of-range value by a rule, so those checks live here, with the link from each failure to the rule catalog. The share of rows sent to quarantine is checked here against each entity's warn and error levels, so an error-level breach stops that entity's gold models before they are built. |
 | gold | `unique`, `not_null`, `relationships`, `unique_combination_of_columns`, `totals_reconcile`, `date_span_complete` | Gold is the star schema an analyst queries. A fact key with no dimension member, a row lost from an aggregate or a gap in the calendar is fixed in the gold model, so grain, relationships and reconciliation are checked here. |
 | seeds | `unique`, `not_null` | A seed is a code list built from a CSV. A duplicate or empty code is fixed in the CSV, so only its key is checked. |
@@ -30,6 +30,7 @@ The key, relationships and accepted-values tests of the example, by relation. A 
 | `nyc_taxi.taxi_zones` | `_source_file + _source_row_number` | - | - |
 | `nyc_taxi.yellow_trips` | `_source_file + _source_row_number` | - | - |
 | `bronze__nyc_taxi__taxi_zones` | `zone_key` | - | `dq_fail_*`, `dq_is_valid` (0 or 1) |
+| `bronze__nyc_taxi__yellow_trips_history` | `concat(_source_file, '-', _source_row_number)` | - | - |
 | `bronze__nyc_taxi__yellow_trips` | `trip_key` | - | `dq_fail_*`, `*_found`, `dq_is_valid` (0 or 1) |
 | `silver__dq_quarantine_summary` | `entity + rule_code` | - | - |
 | `silver__dq_rule_catalog` | `code` | - | `severity`, `on_null` |
