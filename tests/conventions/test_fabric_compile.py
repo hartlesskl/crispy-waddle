@@ -42,20 +42,41 @@ def undeclared_columns_offline_problems(code: str) -> list[str]:
     return problems
 
 
-def check_materializations(manifest: dict) -> list[str]:
-    """Return one problem per project model that is ephemeral or incremental.
+# The incremental models that are allowed, by model id. An incremental model is an exception that a
+# decision record explains (ADR 0009), so it is named here one by one.
+ALLOWED_INCREMENTAL: set[str] = set()
+# example:begin
+# The trip history keeps months that the landing table no longer holds, so it cannot be rebuilt
+# from landing as every other model is.
+ALLOWED_INCREMENTAL.add("model.dbt_starter.bronze__nyc_taxi__yellow_trips_history")
+# example:end
 
-    Both stay banned. An ephemeral model has no relation, so it never appears as a table in its
-    layer schema, which LAYR-01 requires of every model. An incremental model needs merge or
-    delete+insert behaviour that dbt-duckdb and dbt-fabricspark implement differently.
+
+def check_materializations(manifest: dict, allowed: set[str] | None = None) -> list[str]:
+    """Return one problem per project model that is ephemeral or an unnamed or unsafe incremental.
+
+    An ephemeral model has no relation, so it never appears as a table in its layer schema, which
+    LAYR-01 requires of every model. An incremental model depends on behaviour that dbt-duckdb and
+    dbt-fabricspark implement differently, so it needs a name in `ALLOWED_INCREMENTAL`. A named
+    one must set `full_refresh: false`, and on Fabric it must use `insert_overwrite` with
+    `partition_by`: without the partition that strategy replaces the whole table on every run.
     """
+    named = ALLOWED_INCREMENTAL if allowed is None else allowed
     problems = []
     for node_id, node in manifest.get("nodes", {}).items():
         if node.get("resource_type") != "model" or node.get("package_name") != "dbt_starter":
             continue
-        materialized = (node.get("config") or {}).get("materialized")
-        if materialized in ("ephemeral", "incremental"):
+        config = node.get("config") or {}
+        materialized = config.get("materialized")
+        if materialized == "ephemeral" or (materialized == "incremental" and node_id not in named):
             problems.append(f"{node_id} is materialized as {materialized}")
+        elif materialized == "incremental":
+            if config.get("full_refresh") is not False:
+                problems.append(f"{node_id} does not set full_refresh to false")
+            if config.get("incremental_strategy") != "insert_overwrite" or not config.get(
+                "partition_by"
+            ):
+                problems.append(f"{node_id} does not use insert_overwrite with partition_by")
     return problems
 
 
@@ -77,7 +98,9 @@ def test_project_package_compiled_sql_is_clean(
     assert problems == {}, f"{package}: {problems}"
 
 
-def test_no_project_model_is_ephemeral_or_incremental(fabric_compiled: FabricCompile) -> None:
+def test_no_project_model_is_ephemeral_or_an_unnamed_incremental(
+    fabric_compiled: FabricCompile,
+) -> None:
     assert check_materializations(fabric_compiled.manifest) == []
 
 
@@ -100,6 +123,33 @@ def test_check_materializations_flags_a_doctored_manifest(materialized: str) -> 
     problems = check_materializations(manifest)
     assert len(problems) == 1
     assert "model.dbt_starter.m" in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("changes", "needle"),
+    [
+        ({}, None),
+        ({"full_refresh": None}, "full_refresh"),
+        ({"partition_by": None}, "partition_by"),
+        ({"incremental_strategy": "append"}, "insert_overwrite"),
+    ],
+)
+def test_a_named_incremental_model_must_be_safe(changes: dict, needle: str | None) -> None:
+    node_id = "model.dbt_starter.kept"
+    config = {
+        "materialized": "incremental",
+        "full_refresh": False,
+        "incremental_strategy": "insert_overwrite",
+        "partition_by": "_source_file",
+        **changes,
+    }
+    node = {"resource_type": "model", "package_name": "dbt_starter", "config": config}
+    problems = check_materializations({"nodes": {node_id: node}}, allowed={node_id})
+    if needle is None:
+        assert problems == []
+    else:
+        assert len(problems) == 1
+        assert needle in problems[0]
 
 
 def test_fabric_shims_were_dispatched(fabric_compiled: FabricCompile) -> None:

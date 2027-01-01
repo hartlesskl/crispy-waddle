@@ -32,8 +32,12 @@
     exactly that filter, so a zone that is quarantined (a duplicated id, say) is unknown to the
     trips as well, and a later relationship test from trips to zones cannot meet a trip whose
     zone is missing. Reading silver would invert the layers, and landing would accept zones that
-    silver rejects. This bronze-to-bronze read is the one named edge in ALLOWED_EDGES of
-    tests/conventions/test_layer_direction.py. -#}
+    silver rejects. This bronze-to-bronze read and the read of the trip history below are the two
+    bronze edges named in ALLOWED_EDGES of tests/conventions/test_layer_direction.py. -#}
+
+{#- The trips come from bronze__nyc_taxi__yellow_trips_history, not from landing, because landing
+    may hold only the latest month. This model stays a full rebuild over every month: duplicates
+    are found across files. -#}
 
 {#- Timestamps are clamped to this window before any duration is computed. A seconds count
     must stay inside a 32-bit int on both engines, and an int overflows past about 68 years
@@ -70,7 +74,7 @@ with src as (
         _source_row_number,
         _batch_id,
         _loaded_at
-    from {{ source('nyc_taxi', 'yellow_trips') }}
+    from {{ ref('bronze__nyc_taxi__yellow_trips_history') }}
 
 ),
 

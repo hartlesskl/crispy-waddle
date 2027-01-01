@@ -38,6 +38,14 @@ ALLOWED_EDGES.add(
         "model.dbt_starter.bronze__nyc_taxi__taxi_zones",
     )
 )
+# The trips model reads every month landed so far from the history model. Landing may hold only the
+# latest month, and the trips model finds duplicates across months, so it cannot read landing.
+ALLOWED_EDGES.add(
+    (
+        "model.dbt_starter.bronze__nyc_taxi__yellow_trips",
+        "model.dbt_starter.bronze__nyc_taxi__yellow_trips_history",
+    )
+)
 # example:end
 # example:begin
 # The daily aggregate is a mart built from the star: it reads the fact and the zone dimension. A
@@ -144,11 +152,15 @@ def test_the_allowed_edge_table_is_the_phase_one_rule() -> None:
 
 
 # example:begin
-def test_the_named_edges_are_the_trips_zone_read_and_the_two_mart_reads() -> None:
+def test_the_named_edges_are_the_two_trips_reads_and_the_two_mart_reads() -> None:
     assert ALLOWED_EDGES == {
         (
             "model.dbt_starter.bronze__nyc_taxi__yellow_trips",
             "model.dbt_starter.bronze__nyc_taxi__taxi_zones",
+        ),
+        (
+            "model.dbt_starter.bronze__nyc_taxi__yellow_trips",
+            "model.dbt_starter.bronze__nyc_taxi__yellow_trips_history",
         ),
         (
             "model.dbt_starter.gold__agg_trips_daily",

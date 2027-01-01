@@ -87,6 +87,11 @@ Why: the file name and row number identify a row for as long as the data lives, 
 points back to a source line. Replacing by file makes a load safe to repeat. Keeping a new column
 tells the team it exists without stopping the run.
 
+If something other than the loader overwrites a landing table, a history model in bronze can keep the
+files that landing no longer holds. It is the one kind of incremental model allowed, and each one is
+named in [the compile test](../../tests/conventions/test_fabric_compile.py). Depth:
+[ADR 0009](../decisions/0009-landed-file-history.md).
+
 Enforced by: [the landing module](../../src/starter_cli/landing.py),
 [the source contract test](../../tests/conventions/test_source.py) and the
 [undeclared columns test](../../packages/starter/macros/tests/undeclared_columns.sql). Depth:

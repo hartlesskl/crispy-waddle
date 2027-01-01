@@ -351,7 +351,8 @@ far fewer than the job's 5,000-file import limit, and `env_var()` appears only i
    a native run is in progress (see "Check the capacity").
 6. **Full refresh.** Leave it off, except for a run that is meant to be a full refresh. Switch it on
    before that run and keep it on until the run has finished, then switch it off. (Tables are
-   rebuilt in place either way; the flag changes only how seeds reload.)
+   rebuilt in place either way; the flag changes only how seeds reload. A history model is the
+   exception: it ignores the flag, see [ADR 0009](decisions/0009-landed-file-history.md).)
 7. **Start the run from the portal.** The Fabric REST API refuses to start this job type (the Run
    On Demand Item Job call answers 400 `InvalidJobType` for the type the job reports), so every
    run starts in the portal or from a schedule. `verify-fabric start` prints the settings to use

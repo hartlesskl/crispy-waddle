@@ -14,6 +14,10 @@
 
   rows_equal_by_batch(model, compare_model)
       Per-batch and total row counts of the two relations are equal.
+  landed_files_kept(model, compare_model)
+      For a model that keeps files the landing table `compare_model` no longer holds. Every file
+      in `compare_model` has the same batches, with the same row counts, in `model`. Files that
+      only `model` holds are not checked, so there is no total row.
   rows_split_by_batch(model, kept_model, rejected_model)
       Per-batch and total row counts of `model` equal the counts of `kept_model` plus
       `rejected_model` together.
@@ -91,6 +95,62 @@ select
     compare_rows
 from totals
 where model_rows <> compare_rows
+{% endtest %}
+
+
+{% test landed_files_kept(model, compare_model) %}
+with landed_counts as (
+    select
+        coalesce(_source_file, '(none)') as source_file,
+        coalesce(_batch_id, '(none)') as batch_id,
+        count(*) as row_count
+    from {{ compare_model }}
+    group by coalesce(_source_file, '(none)'), coalesce(_batch_id, '(none)')
+),
+
+landed_files as (
+    select distinct source_file
+    from landed_counts
+),
+
+model_counts as (
+    select
+        coalesce(_source_file, '(none)') as source_file,
+        coalesce(_batch_id, '(none)') as batch_id,
+        count(*) as row_count
+    from {{ model }}
+    group by coalesce(_source_file, '(none)'), coalesce(_batch_id, '(none)')
+),
+
+model_landed_counts as (
+    select
+        m.source_file,
+        m.batch_id,
+        m.row_count
+    from model_counts as m
+    inner join landed_files as f
+        on m.source_file = f.source_file
+),
+
+per_batch as (
+    select
+        coalesce(m.source_file, l.source_file) as source_file,
+        coalesce(m.batch_id, l.batch_id) as batch_id,
+        coalesce(m.row_count, 0) as model_rows,
+        coalesce(l.row_count, 0) as landed_rows
+    from model_landed_counts as m
+    full outer join landed_counts as l
+        on m.source_file = l.source_file
+        and m.batch_id = l.batch_id
+)
+
+select
+    source_file,
+    batch_id,
+    model_rows,
+    landed_rows
+from per_batch
+where model_rows <> landed_rows
 {% endtest %}
 
 

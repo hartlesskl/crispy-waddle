@@ -206,6 +206,18 @@ uv run load nyc_taxi yellow_trips --from-dir DIR --months 2024-01
 uv run demo --from-dir DIR
 ```
 
+### One month at a time from a pipeline
+
+The loader keeps every month in landing. A Fabric pipeline or notebook that overwrites `landing.nyc_taxi__yellow_trips` on each run leaves only the latest month there. Both work, because `bronze.nyc_taxi__yellow_trips_history` keeps every month it has seen: each dbt run replaces the rows of the files that are in landing now, by `_source_file`, and leaves the other months alone. The trip models read the history, so duplicates are still found across months.
+
+- The table your pipeline writes needs the loader's columns: the 20 trip columns as text, then `_source_file`, `_source_row_number`, `_batch_id` and `_loaded_at`.
+- If landing already holds months from the loader, run `dbt build` once before the first overwrite, so the history has them.
+- Load one month, let dbt finish, then load the next. A month that is overwritten before dbt reads it never reaches the history.
+- `--full-refresh` leaves the history alone. Dropping the `bronze` schema does not, and the demo does that (on Fabric, only with `--clean`), so keep the monthly files in case you need to land them again.
+- To remove a month for good, delete its rows from landing and from the history.
+
+The history has run on DuckDB, and on a local Spark through dbt-fabricspark, but not yet on a Fabric Lakehouse. [ADR 0009](docs/decisions/0009-landed-file-history.md) has the evidence and the reasons.
+
 Source: NYC Taxi and Limousine Commission (TLC) Trip Record Data, <https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page>. The data is downloaded at run time into `data/raw/` and is never committed.
 <!-- example:end -->
 
@@ -225,13 +237,13 @@ The example sets both levels the same for its two entities, in `models/silver/ny
 
 ## Re-release after a fix
 
-A rule fix or a code-mapping fix releases rows by itself. Bronze, silver and quarantine are rebuilt in full from landing on every build, so a row that was quarantined for a reason that no longer applies lands in silver on the next `uv run dbt build`, with no manual step and no extra command. After a fix, watch these lines of the closing summary (`uv run demo` prints them): the quarantine count falls, the silver count grows by the same amount, and `bronze = silver + quarantine` stays `OK`.
+A rule fix or a code-mapping fix releases rows by itself. Bronze, silver and quarantine are rebuilt in full from the landed text on every build, so a row that was quarantined for a reason that no longer applies lands in silver on the next `uv run dbt build`, with no manual step and no extra command. After a fix, watch these lines of the closing summary (`uv run demo` prints them): the quarantine count falls, the silver count grows by the same amount, and `bronze = silver + quarantine` stays `OK`.
 
 <!-- example:begin -->
 A walkthrough with the example data. It was run on a copy of the project against the measured two-month database (see "Measured cost and rates"), never on the working tree.
 
 1. A code the seed does not know yet. Delete the line `0,Flex Fare trip` from `seeds/nyc_taxi/nyc_taxi__payment_types.csv` and run `uv run demo`. Every Flex Fare trip now has a payment type that the list does not hold, so it is quarantined: 680,400 of the 6,439,850 trips (10.57%) instead of 256, which is far above the error level. The trip levels test fails, `dbt build` skips `gold__fct_trips`, `gold__agg_trips_daily` and the 12 tests that read them, silver (5,759,450 trips) and quarantine still build, the summary prints `ERROR` on the trip rate line and `skipped` for the gold relations, and the demo exits 1 without generating the docs.
-2. The fix. Put the line back and run `uv run dbt build`. Nothing else is needed, because every layer rebuilds from landing: the exit code is 0, silver is back to 6,439,594 trips, quarantine to 256, and the gold models are built again. Run `uv run demo` to see the summary lines: quarantine fell by 680,144, silver grew by the same number, and `yellow_trips   bronze 6,439,850 = silver 6,439,594 + quarantine 256  OK`.
+2. The fix. Put the line back and run `uv run dbt build`. Nothing else is needed, because every layer rebuilds from the landed text: the exit code is 0, silver is back to 6,439,594 trips, quarantine to 256, and the gold models are built again. Run `uv run demo` to see the summary lines: quarantine fell by 680,144, silver grew by the same number, and `yellow_trips   bronze 6,439,850 = silver 6,439,594 + quarantine 256  OK`.
 3. A rule fix. The longest allowed trip, 24 hours, is written once, in `nyc_taxi__max_trip_seconds()` in `macros/rules/nyc_taxi/yellow_trips.sql`. Raise it, and the trips that failed only `TRIP_DURATION_TOO_LONG` (the rule fired for 36 trips on the two pinned months) move to silver on the next build. The unit test `trip_time_rules` in `models/bronze/nyc_taxi/_unit_tests.yml` pins the limit with a trip of exactly 86,400 seconds that passes and one of 86,401 that fails, so a build stops at that unit test until you move its two boundary rows with the limit. That is the test doing its job.
 4. A corrected file. A file that is delivered again under the same name replaces the earlier copy in landing, so its rows are never counted twice, and the loader prints one line when the content changed: `Re-landed <file>: content changed, rows A -> B, batch X -> Y`. A file that is identical to the one already landed prints nothing. A corrected file delivered under a new name lands as a separate file and is counted alongside the old one.
 <!-- example:end -->

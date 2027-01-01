@@ -205,7 +205,8 @@ def test_the_trip_invariants_pass_with_zero_trip_rows_landed(planted_db: Path) -
     results = node_results(planted_db.parent / "target" / "run_results.json")
     statuses = {result["unique_id"].split(".")[2]: result["status"] for result in results}
     trip_invariants = {
-        "yellow_trips_landing_equals_bronze",
+        "yellow_trips_landing_kept_in_history",
+        "yellow_trips_history_equals_bronze",
         "yellow_trips_bronze_equals_silver_plus_quarantine",
         "yellow_trips_silver_and_quarantine_do_not_overlap",
     }

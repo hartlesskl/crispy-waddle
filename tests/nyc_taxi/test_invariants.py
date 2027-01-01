@@ -1,7 +1,8 @@
 """The conservation invariants fail when the data drifts (TEST-02, T-02-20).
 
-Six named tests say that nothing is lost between landing and the split: landing equals bronze,
-bronze equals silver plus quarantine (per batch and in total), and silver and quarantine never
+Seven named tests say that nothing is lost between landing and the split: landing equals bronze
+(for the trips in two steps, because the history model sits between them and may hold files that
+landing no longer has), bronze equals silver plus quarantine (per batch and in total), and silver and quarantine never
 share a key. A test that has never been seen to fail proves nothing, so each case here copies
 the planted database, breaks it in one way, and runs only the named test on the copy.
 
@@ -21,11 +22,18 @@ from support.dbt_cli import node_results, run_dbt
 
 ENTITIES = ("taxi_zones", "yellow_trips")
 INVARIANTS = (
-    "landing_equals_bronze",
     "bronze_equals_silver_plus_quarantine",
     "silver_and_quarantine_do_not_overlap",
 )
-ALL_SIX = [f"{entity}_{invariant}" for entity in ENTITIES for invariant in INVARIANTS]
+LANDING_TESTS = (
+    "taxi_zones_landing_equals_bronze",
+    "yellow_trips_landing_kept_in_history",
+    "yellow_trips_history_equals_bronze",
+)
+ALL_SEVEN = [
+    *LANDING_TESTS,
+    *(f"{entity}_{invariant}" for entity in ENTITIES for invariant in INVARIANTS),
+]
 
 
 def run_invariants(database: Path, work: Path, names: list[str]) -> dict[str, str]:
@@ -57,21 +65,50 @@ def mutate(database: Path, *statements: str) -> None:
         con.close()
 
 
-def test_the_untouched_copy_passes_all_six(copy_of_planted: Path, tmp_path: Path) -> None:
-    statuses = run_invariants(copy_of_planted, tmp_path, ALL_SIX)
-    assert statuses == {name: "pass" for name in ALL_SIX}
+def test_the_untouched_copy_passes_all_seven(copy_of_planted: Path, tmp_path: Path) -> None:
+    statuses = run_invariants(copy_of_planted, tmp_path, ALL_SEVEN)
+    assert statuses == {name: "pass" for name in ALL_SEVEN}
 
 
-def test_a_deleted_landing_trip_fails_landing_equals_bronze(
+def test_a_deleted_landing_trip_fails_landing_kept_in_history(
     copy_of_planted: Path, tmp_path: Path
 ) -> None:
     mutate(
         copy_of_planted,
         "delete from landing.nyc_taxi__yellow_trips "
+        "where _source_file like '%2024-01%' and _source_row_number = 1",
+    )
+    statuses = run_invariants(copy_of_planted, tmp_path, ["yellow_trips_landing_kept_in_history"])
+    assert statuses == {"yellow_trips_landing_kept_in_history": "fail"}
+
+
+def test_a_file_that_left_landing_passes_and_a_file_missing_from_history_fails(
+    copy_of_planted: Path, tmp_path: Path
+) -> None:
+    """Landing may hold only the latest month, but every file it does hold must be in history."""
+    mutate(
+        copy_of_planted,
+        "delete from landing.nyc_taxi__yellow_trips where _source_file like '%2024-01%'",
+    )
+    name = "yellow_trips_landing_kept_in_history"
+    assert run_invariants(copy_of_planted, tmp_path, [name]) == {name: "pass"}
+    mutate(
+        copy_of_planted,
+        "delete from bronze.nyc_taxi__yellow_trips_history where _source_file like '%2026-09%'",
+    )
+    assert run_invariants(copy_of_planted, tmp_path, [name]) == {name: "fail"}
+
+
+def test_a_deleted_bronze_trip_fails_history_equals_bronze(
+    copy_of_planted: Path, tmp_path: Path
+) -> None:
+    mutate(
+        copy_of_planted,
+        "delete from bronze.nyc_taxi__yellow_trips "
         "where _source_file like '%2026-09%' and _source_row_number = 1",
     )
-    statuses = run_invariants(copy_of_planted, tmp_path, ["yellow_trips_landing_equals_bronze"])
-    assert statuses == {"yellow_trips_landing_equals_bronze": "fail"}
+    statuses = run_invariants(copy_of_planted, tmp_path, ["yellow_trips_history_equals_bronze"])
+    assert statuses == {"yellow_trips_history_equals_bronze": "fail"}
 
 
 def test_a_deleted_silver_trip_fails_the_split(copy_of_planted: Path, tmp_path: Path) -> None:
