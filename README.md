@@ -216,7 +216,7 @@ The loader keeps every month in landing. A Fabric pipeline or notebook that over
 - `--full-refresh` leaves the history alone. Dropping the `bronze` schema does not, and the demo does that (on Fabric, only with `--clean`), so keep the monthly files in case you need to land them again.
 - To remove a month for good, delete its rows from landing and from the history.
 
-The history has run on DuckDB, and on a local Spark through dbt-fabricspark, but not yet on a Fabric Lakehouse. [ADR 0009](docs/decisions/0009-landed-file-history.md) has the evidence and the reasons.
+On 2027-01-01 the history kept both months on a Fabric Lakehouse: 2,964,624 trips for 2024-01, then 3,475,226 for 2025-01 after the pipeline overwrote landing. Loading the same month again has run on DuckDB and on a local Spark, but not yet on Fabric. [ADR 0009](docs/decisions/0009-landed-file-history.md) has the evidence and the reasons.
 
 Source: NYC Taxi and Limousine Commission (TLC) Trip Record Data, <https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page>. The data is downloaded at run time into `data/raw/` and is never committed.
 <!-- example:end -->
