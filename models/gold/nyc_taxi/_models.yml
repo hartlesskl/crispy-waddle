@@ -279,6 +279,10 @@ models:
       Trips in the unknown zones roll up under the
       boroughs Unknown and N/A, so no trip is left out.
     config:
+      # Saves these descriptions on the table itself, so other tools can read them.
+      persist_docs:
+        relation: true
+        columns: true
       contract:
         enforced: true
     constraints:
